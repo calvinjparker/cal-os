@@ -92,8 +92,9 @@ export async function getPackages(): Promise<Packages> {
       .map(prepare)
       .filter((p) => p !== null);
     if (prepared.length === 0) return { packages: [], emails: 0, error: null };
-    const packages = await extract(torontoDay(new Date()), prepared);
-    return { packages: tidy(packages), emails: prepared.length, error: null };
+    const result = await extract(torontoDay(new Date()), prepared);
+    if ("error" in result) return { packages: [], emails: prepared.length, error: result.error };
+    return { packages: tidy(result.packages), emails: prepared.length, error: null };
   } catch (e) {
     return { packages: [], emails: 0, error: e instanceof Error ? e.message : "failed" };
   }
@@ -102,10 +103,21 @@ export async function getPackages(): Promise<Packages> {
 type Raw = Omit<Package, "link"> & { link: string | null; source: number };
 
 // Cached on the emails themselves: Claude only runs again when a new one arrives (or the day changes).
-async function extract(day: string, emails: Prepared[]): Promise<Package[]> {
+// Errors come back as values (thrown errors are hidden in production once they cross a cache
+// boundary) and are only cached for a minute.
+async function extract(day: string, emails: Prepared[]): Promise<{ packages: Package[] } | { error: string }> {
   "use cache: remote";
-  cacheLife({ stale: 3600, revalidate: 6 * 3600, expire: 3 * 86_400 });
+  try {
+    const packages = await runExtract(day, emails);
+    cacheLife({ stale: 3600, revalidate: 6 * 3600, expire: 3 * 86_400 });
+    return { packages };
+  } catch (e) {
+    cacheLife({ stale: 30, revalidate: 60, expire: 120 });
+    return { error: e instanceof Error ? e.message : "Claude failed" };
+  }
+}
 
+async function runExtract(day: string, emails: Prepared[]): Promise<Package[]> {
   const prompt = `Today is ${torontoDate(new Date())} (${day}), Toronto. Below are Calvin's order and shipping emails from the last 14 days, oldest first. Some will be noise.
 
 Build his package tracker: one entry per order or shipment he's waiting on (or that just arrived), with its LATEST status.
@@ -128,7 +140,12 @@ Reply with only a JSON array, no other text:
 ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — ${e.subject}\n${e.body}`).join("\n\n")}`;
 
   const text = await askClaude(prompt, 4000);
-  const raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Raw[];
+  let raw: Raw[];
+  try {
+    raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Raw[];
+  } catch {
+    throw new Error(`Couldn't parse Claude's reply: ${text.slice(0, 120)}…${text.slice(-80)}`);
+  }
   const allText = emails.map((e) => e.body).join("\n");
   return raw.map(({ source, link, ...p }) => {
     const email = emails[source - 1];

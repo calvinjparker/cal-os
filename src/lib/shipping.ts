@@ -139,7 +139,7 @@ Reply with only a JSON array, no other text:
 
 ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — ${e.subject}\n${e.body}`).join("\n\n")}`;
 
-  const text = await askClaude(prompt, 4000);
+  const text = await askClaude(prompt, 16000);
   let raw: Raw[];
   try {
     raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Raw[];

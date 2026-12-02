@@ -26,7 +26,7 @@ export default function Today() {
         <Suspense fallback={<TodaySkeleton />}>
           <TodayContent />
         </Suspense>
-        <Suspense fallback={null}>
+        <Suspense fallback={hasPackages() ? <PackagesLoading /> : null}>
           <PackagesPanel />
         </Suspense>
         <Suspense fallback={null}>
@@ -268,6 +268,15 @@ async function PackagesPanel() {
         ))}
         {packages.length > 8 && <li className="font-type text-[11px] text-ink-muted">+ {packages.length - 8} more</li>}
       </ul>
+    </section>
+  );
+}
+
+function PackagesLoading() {
+  return (
+    <section aria-label="Loading packages" className="keycap flex flex-col gap-2 p-3.5">
+      <h2 className="font-label text-[12px] font-semibold tracking-[0.18em] text-oxblood uppercase">Packages</h2>
+      <p className="font-type text-[12px] text-ink-muted">Checking shipping emails…</p>
     </section>
   );
 }

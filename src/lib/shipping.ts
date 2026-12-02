@@ -23,7 +23,9 @@ export type Package = {
 
 export type Packages = { packages: Package[]; emails: number; error: string | null };
 
-// Amazon arrives only as the abridged digest of this group (subject lines, no bodies).
+// Amazon mails this group. Calvin gets it as an abridged digest (topic titles only); since
+// Dec 2026 the nested group col.cpcp.leg.acc.amazon.daily also delivers every email in full.
+// The list: search matches both. Once full copies exist, digests from then on are skipped.
 const AMAZON_GROUP = "col.cpcp.leg.acc.amazon";
 const AMAZON_ORDERS = "https://www.amazon.ca/gp/css/order-history";
 
@@ -78,7 +80,8 @@ function prepare(e: Email): Prepared | null {
   const body = isDigest ? amazonDigest(e.text) : slim(e.text);
   if (!body) return null;
   const when = e.internalDate ? `${torontoDay(new Date(e.internalDate))}` : e.date;
-  return { id: e.id, when, from: isDigest ? "Amazon.ca" : e.from, subject: isDigest ? "Amazon order updates" : e.subject, body };
+  const from = isDigest || e.from.includes(`${AMAZON_GROUP}@`) ? "Amazon.ca" : e.from;
+  return { id: e.id, when, from, subject: isDigest ? "Amazon order updates" : e.subject, body };
 }
 
 export async function getPackages(): Promise<Packages> {
@@ -86,8 +89,12 @@ export async function getPackages(): Promise<Packages> {
   cacheLife({ stale: 300, revalidate: 900, expire: 86_400 });
   if (!hasPackages()) return { packages: [], emails: 0, error: null };
   try {
-    const emails = await searchEmails(QUERY, 50, 20000);
+    const emails = await searchEmails(QUERY, 100, 20000);
+    const isDigest = (e: Email) => e.subject.includes(`${AMAZON_GROUP}@`);
+    const fullAmazon = emails.filter((e) => !isDigest(e) && e.from.includes(`${AMAZON_GROUP}@`));
+    const fullSince = fullAmazon.length ? Math.min(...fullAmazon.map((e) => e.internalDate)) : Infinity;
     const prepared = emails
+      .filter((e) => !isDigest(e) || e.internalDate < fullSince) // digests only cover the time before full copies
       .sort((a, b) => a.internalDate - b.internalDate) // oldest first, so later emails win
       .map(prepare)
       .filter((p) => p !== null);
@@ -124,6 +131,7 @@ Build his package tracker: one entry per order or shipment he's waiting on (or t
 
 Rules:
 - Only physical goods shipped to him. Skip marketing and promos ("free shipping today"), newsletters, restaurant or food-delivery orders (e.g. Domino's), digital deliveries (e-gift cards, downloads), reservations and tickets.
+- Amazon may appear both as digest lines (item names cut off with "...") and as full emails; treat them as the same source.
 - Merge every email about the same order or package into one entry: match on order number, tracking number, or the same item from the same retailer. For Amazon, "Ordered: X" then "Shipped: X" then "Delivered: X" is one entry; Amazon item names are cut off with "..." so match on the visible start.
 - A carrier email (UPS, FedEx, Canada Post, Purolator...) that clearly belongs to a retailer order (same tracking number or order number) is merged into it. If you can't tell which order it belongs to, keep it as its own entry with the carrier as "retailer" and "Package" as item (add the sender's name if the email says who shipped it).
 - Skip finished business: completed returns, refunds and cancelled orders.

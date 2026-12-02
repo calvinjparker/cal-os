@@ -103,7 +103,7 @@ async function upcomingSchedule(now: Date): Promise<string> {
     .join("\n");
 }
 
-export async function askClaude(prompt: string): Promise<string> {
+export async function askClaude(prompt: string, maxTokens = 2500): Promise<string> {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -111,12 +111,14 @@ export async function askClaude(prompt: string): Promise<string> {
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2500, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] }),
     signal: AbortSignal.timeout(90_000),
   });
   if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 150)}`);
-  const data = (await res.json()) as { content: { type: string; text?: string }[] };
-  return data.content.map((c) => c.text ?? "").join("");
+  const data = (await res.json()) as { content: { type: string; text?: string }[]; stop_reason?: string };
+  const text = data.content.map((c) => (c.type === "text" ? (c.text ?? "") : "")).join("");
+  if (!text.trim()) throw new Error(`Claude returned no text (stop: ${data.stop_reason ?? "?"}, blocks: ${data.content.map((c) => c.type).join(",") || "none"})`);
+  return text;
 }
 
 export async function getPicks(day: string): Promise<Picks> {

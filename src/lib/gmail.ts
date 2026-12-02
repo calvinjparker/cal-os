@@ -2,7 +2,7 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { googleAccessToken } from "@/lib/google";
 
-// Read-only Gmail access (scope gmail.readonly), used only for the Toronto newsletters.
+// Read-only Gmail access (scope gmail.readonly): the Toronto newsletters and package tracking.
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 // Newsletters land in one Google Group per category; Gmail's list: operator matches both
@@ -23,7 +23,7 @@ function newsletterQuery(groups: readonly string[]) {
 export type Newsletter = { id: string; from: string; subject: string; date: string; text: string };
 
 type Part = { mimeType?: string; body?: { data?: string }; parts?: Part[] };
-type Message = { id: string; payload?: Part & { headers?: { name: string; value: string }[] } };
+type Message = { id: string; internalDate?: string; payload?: Part & { headers?: { name: string; value: string }[] } };
 
 function decode(data?: string) {
   return data ? Buffer.from(data, "base64url").toString("utf8") : "";
@@ -40,7 +40,7 @@ function findPart(part: Part | undefined, mime: string): string {
 }
 
 // Good-enough HTML → text: keep link targets (event pages), drop tags and styling.
-function htmlToText(html: string) {
+export function htmlToText(html: string) {
   return html
     .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, text: string) => `${text} (${href})`)
@@ -64,16 +64,14 @@ async function gmail<T>(token: string, path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function recentNewsletters(
-  groups: readonly string[] = NEWSLETTER_GROUPS,
-  maxChars = 15000,
-): Promise<Newsletter[]> {
-  "use cache: remote";
-  cacheLife({ stale: 600, revalidate: 1800, expire: 86_400 });
+export type Email = Newsletter & { internalDate: number };
+
+// Any Gmail search, newest first: plain text (or HTML flattened to text), capped at maxChars.
+export async function searchEmails(query: string, max = 15, maxChars = 15000): Promise<Email[]> {
   const token = await googleAccessToken(SCOPE);
   const list = await gmail<{ messages?: { id: string }[] }>(
     token,
-    `messages?maxResults=15&q=${encodeURIComponent(newsletterQuery(groups))}`,
+    `messages?maxResults=${max}&q=${encodeURIComponent(query)}`,
   );
   const messages = await Promise.all(
     (list.messages ?? []).map((m) => gmail<Message>(token, `messages/${m.id}?format=full`)),
@@ -82,6 +80,23 @@ export async function recentNewsletters(
     const header = (name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
     const plain = findPart(m.payload, "text/plain");
     const text = plain.length > 500 ? plain : htmlToText(findPart(m.payload, "text/html")) || plain;
-    return { id: m.id, from: header("from"), subject: header("subject"), date: header("date"), text: text.slice(0, maxChars) };
+    return {
+      id: m.id,
+      from: header("from"),
+      subject: header("subject"),
+      date: header("date"),
+      internalDate: Number(m.internalDate ?? 0),
+      text: text.slice(0, maxChars),
+    };
   });
+}
+
+export async function recentNewsletters(
+  groups: readonly string[] = NEWSLETTER_GROUPS,
+  maxChars = 15000,
+): Promise<Newsletter[]> {
+  "use cache: remote";
+  cacheLife({ stale: 600, revalidate: 1800, expire: 86_400 });
+  const emails = await searchEmails(newsletterQuery(groups), 15, maxChars);
+  return emails.map(({ id, from, subject, date, text }) => ({ id, from, subject, date, text }));
 }

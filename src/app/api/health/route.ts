@@ -3,6 +3,7 @@ import { getIntake, hasKeep } from "@/lib/keep";
 import { getCalendarEvents, hasCalendars } from "@/lib/calendar";
 import { recentNewsletters } from "@/lib/gmail";
 import { getPicks } from "@/lib/picks";
+import { getPackages } from "@/lib/shipping";
 import { torontoDay } from "@/lib/time";
 
 // Signed-in only (proxy.ts guards /api). Reports whether each integration works,
@@ -10,7 +11,13 @@ import { torontoDay } from "@/lib/time";
 export async function GET() {
   await connection();
   const [anthropic, keep, calendar, gmail] = await Promise.all([checkAnthropic(), checkKeep(), checkCalendar(), checkGmail()]);
-  const p = await getPicks(torontoDay(new Date()));
+  const [p, pk] = await Promise.all([getPicks(torontoDay(new Date())), getPackages()]);
+  const packages = {
+    ok: !pk.error,
+    error: pk.error,
+    emails: pk.emails,
+    packages: pk.packages.map((x) => `${x.status}: ${x.item} (${x.retailer}${x.etaText ? `, ${x.etaText}` : ""})`),
+  };
   const picks = p.sections.map((s) => ({
     section: s.label,
     ok: !s.error,
@@ -18,7 +25,7 @@ export async function GET() {
     newsletters: s.newsletters,
     picks: s.picks.map((x) => `${x.title} — ${x.when}`),
   }));
-  return Response.json({ anthropic, keep, calendar, gmail, picks, checkedAt: new Date().toISOString() });
+  return Response.json({ anthropic, keep, calendar, gmail, picks, packages, checkedAt: new Date().toISOString() });
 }
 
 async function checkAnthropic() {

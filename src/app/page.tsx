@@ -262,7 +262,7 @@ async function PackagesPanel() {
               <PackageTag p={p} today={today} />
             </div>
             <span className="font-type text-[12px] text-ink-muted">
-              {[p.retailer, p.carrier, p.etaText || (p.status === "delivered" ? "" : p.eta ? dateLabel(p.eta) : "")].filter(Boolean).join(" · ")}
+              {[...new Set([p.retailer, p.carrier, p.etaText || (p.status === "delivered" ? "" : p.eta ? dateLabel(p.eta) : "")])].filter(Boolean).join(" · ")}
             </span>
           </li>
         ))}

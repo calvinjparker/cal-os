@@ -8,7 +8,8 @@ import { whatToWear } from "@/lib/wear";
 import { getWeather } from "@/lib/weather";
 import { getIntake } from "@/lib/keep";
 import { getPicks, hasPicks } from "@/lib/picks";
-import { torontoDay } from "@/lib/time";
+import { dateLabel, torontoDay } from "@/lib/time";
+import { getPackages, hasPackages, type Package } from "@/lib/shipping";
 import { Drawing, SvgDefs } from "@/components/Drawing";
 import { availableItems, getWardrobe } from "@/lib/wardrobe";
 import { hasOutfitPicker, pickOutfit } from "@/lib/outfit";
@@ -24,6 +25,9 @@ export default function Today() {
       <main className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-5">
         <Suspense fallback={<TodaySkeleton />}>
           <TodayContent />
+        </Suspense>
+        <Suspense fallback={null}>
+          <PackagesPanel />
         </Suspense>
         <Suspense fallback={null}>
           <WorthALookPanel />
@@ -230,6 +234,58 @@ function NextUpTile({ day }: { day: TodaySchedule }) {
         {day.nextUp && <span className="truncate font-type text-[11px] text-[#c9b994]">{day.nextUp.title}</span>}
       </div>
     </div>
+  );
+}
+
+// Packages on the way, from order and shipping emails (Amazon digest + any retailer or carrier).
+async function PackagesPanel() {
+  await connection();
+  if (!hasPackages()) return null;
+  const { packages, error } = await getPackages();
+  if (packages.length === 0 && !error) return null;
+  const today = torontoDay(new Date());
+  const coming = packages.filter((p) => p.status !== "delivered").length;
+  return (
+    <section aria-labelledby="packages-heading" className="keycap flex flex-col gap-2 p-3.5">
+      <div className="flex items-baseline justify-between">
+        <h2 id="packages-heading" className="font-label text-[12px] font-semibold tracking-[0.18em] text-oxblood uppercase">Packages</h2>
+        {packages.length > 0 && <span className="font-type text-[11px] text-ink-muted">{coming} on the way</span>}
+      </div>
+      {error && <p className="font-type text-[11px] text-stamp">Couldn&apos;t read shipping emails: {error}</p>}
+      <ul className="flex flex-col gap-2.5">
+        {packages.map((p, i) => (
+          <li key={i} className="flex flex-col gap-0.5 border-b border-dashed border-tile-edge pb-2 last:border-0 last:pb-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <a href={p.link} target="_blank" rel="noreferrer" className={`font-slab text-[16px] leading-tight font-bold underline decoration-tile-edge underline-offset-2 ${p.status === "delivered" ? "text-ink-muted" : ""}`}>
+                {p.item}
+              </a>
+              <PackageTag p={p} today={today} />
+            </div>
+            <span className="font-type text-[12px] text-ink-muted">
+              {[p.retailer, p.carrier, p.etaText || (p.status === "delivered" ? "" : p.eta ? dateLabel(p.eta) : "")].filter(Boolean).join(" · ")}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function PackageTag({ p, today }: { p: Package; today: string }) {
+  const arrivingToday = p.eta === today && (p.status === "shipped" || p.status === "out_for_delivery");
+  const label =
+    p.status === "out_for_delivery" ? "OUT FOR DELIVERY"
+    : arrivingToday ? "TODAY"
+    : p.status === "problem" ? "PROBLEM"
+    : p.status === "delayed" ? "DELAYED"
+    : p.status === "shipped" ? "SHIPPED"
+    : p.status === "ordered" ? "ORDERED"
+    : "DELIVERED";
+  const loud = p.status === "out_for_delivery" || p.status === "problem" || p.status === "delayed" || arrivingToday;
+  return (
+    <span className={`shrink-0 font-type text-[10px] font-bold ${loud ? "rotate-[3deg] border-[1.5px] border-stamp px-1 text-stamp" : "text-ink-muted"}`}>
+      {label}
+    </span>
   );
 }
 

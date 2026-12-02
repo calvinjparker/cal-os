@@ -103,7 +103,7 @@ async function upcomingSchedule(now: Date): Promise<string> {
     .join("\n");
 }
 
-export async function askClaude(prompt: string): Promise<string> {
+export async function askClaude(prompt: string, maxTokens = 2500): Promise<string> {
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -111,7 +111,7 @@ export async function askClaude(prompt: string): Promise<string> {
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ model: MODEL, max_tokens: 2500, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }] }),
     signal: AbortSignal.timeout(90_000),
   });
   if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 150)}`);

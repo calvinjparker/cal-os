@@ -126,6 +126,7 @@ Rules:
 - Only physical goods shipped to him. Skip marketing and promos ("free shipping today"), newsletters, restaurant or food-delivery orders (e.g. Domino's), digital deliveries (e-gift cards, downloads), reservations and tickets.
 - Merge every email about the same order or package into one entry: match on order number, tracking number, or the same item from the same retailer. For Amazon, "Ordered: X" then "Shipped: X" then "Delivered: X" is one entry; Amazon item names are cut off with "..." so match on the visible start.
 - A carrier email (UPS, FedEx, Canada Post, Purolator...) that clearly belongs to a retailer order (same tracking number or order number) is merged into it. If you can't tell which order it belongs to, keep it as its own entry with the carrier as "retailer" and "Package" as item (add the sender's name if the email says who shipped it).
+- Skip finished business: completed returns, refunds and cancelled orders.
 - status: ordered (confirmed, not yet shipped; "about to ship" and "started on your order" count as ordered), shipped (in transit), out_for_delivery, delivered, delayed (new later date or exception), problem (returned, lost, needs action, failed delivery).
 - eta: the expected delivery date as YYYY-MM-DD ONLY if an email states it (resolve "tomorrow" against that email's date); otherwise null. etaText: short and human, 12-hour times, e.g. "Thu Dec 3, by 8:00 PM", "Tomorrow", or "" if unknown. For delivered, eta is the delivery date if known.
 - item: short and plain (e.g. "WD Red 8TB hard drive", "Glasses"), from the emails only. retailer: the store (e.g. "Amazon", "Costco", "Warby Parker").
@@ -157,10 +158,22 @@ ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — 
 
 const ORDER: Record<PackageStatus, number> = { out_for_delivery: 0, problem: 1, delayed: 2, shipped: 3, ordered: 4, delivered: 5 };
 
-// Hide deliveries older than 2 days; put what's arriving soonest first.
+const daysAgo = (n: number) => torontoDay(new Date(Date.now() - n * 86_400_000));
+
+// What's still worth showing, soonest first.
+// - Deliveries drop off after 2 days.
+// - Amazon never emails the group when something is delivered, so an Amazon item that
+//   shipped more than 3 days ago with nothing since has almost certainly arrived.
+// - Anything else with no news for 10 days (and no future ETA) is stale.
 function tidy(packages: Package[]) {
-  const cutoff = torontoDay(new Date(Date.now() - 2 * 86_400_000));
+  const today = torontoDay(new Date());
   return packages
-    .filter((p) => p.status !== "delivered" || (p.eta ?? p.updated) >= cutoff)
-    .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.eta ?? "9999").localeCompare(b.eta ?? "9999"));
+    .filter((p) => {
+      const last = p.eta ?? p.updated;
+      if (p.status === "delivered") return last >= daysAgo(2);
+      if (p.eta && p.eta >= today) return true;
+      if (p.status === "shipped" && /amazon/i.test(p.retailer)) return p.updated >= daysAgo(3);
+      return p.updated >= daysAgo(10);
+    })
+    .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.eta ?? "9999").localeCompare(b.eta ?? "9999") || b.updated.localeCompare(a.updated));
 }

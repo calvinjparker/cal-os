@@ -253,7 +253,7 @@ async function PackagesPanel() {
       </div>
       {error && <p className="font-type text-[11px] text-stamp">Couldn&apos;t read shipping emails: {error}</p>}
       <ul className="flex flex-col gap-2.5">
-        {packages.map((p, i) => (
+        {packages.slice(0, 8).map((p, i) => (
           <li key={i} className="flex flex-col gap-0.5 border-b border-dashed border-tile-edge pb-2 last:border-0 last:pb-0">
             <div className="flex items-baseline justify-between gap-2">
               <a href={p.link} target="_blank" rel="noreferrer" className={`font-slab text-[16px] leading-tight font-bold underline decoration-tile-edge underline-offset-2 ${p.status === "delivered" ? "text-ink-muted" : ""}`}>
@@ -266,6 +266,7 @@ async function PackagesPanel() {
             </span>
           </li>
         ))}
+        {packages.length > 8 && <li className="font-type text-[11px] text-ink-muted">+ {packages.length - 8} more</li>}
       </ul>
     </section>
   );

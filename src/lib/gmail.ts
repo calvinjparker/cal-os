@@ -73,9 +73,12 @@ export async function searchEmails(query: string, max = 15, maxChars = 15000): P
     token,
     `messages?maxResults=${max}&q=${encodeURIComponent(query)}`,
   );
-  const messages = await Promise.all(
-    (list.messages ?? []).map((m) => gmail<Message>(token, `messages/${m.id}?format=full`)),
-  );
+  // Fetch in batches of 20 so a big search doesn't trip Gmail's per-user rate limit.
+  const ids = (list.messages ?? []).map((m) => m.id);
+  const messages: Message[] = [];
+  for (let i = 0; i < ids.length; i += 20) {
+    messages.push(...(await Promise.all(ids.slice(i, i + 20).map((id) => gmail<Message>(token, `messages/${id}?format=full`)))));
+  }
   return messages.map((m) => {
     const header = (name: string) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
     const plain = findPart(m.payload, "text/plain");

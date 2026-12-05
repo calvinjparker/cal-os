@@ -19,9 +19,10 @@ export type Package = {
   carrier: string;
   link: string; // tracking page if the email had one, otherwise the email in Gmail
   updated: string; // "YYYY-MM-DD" of the latest email about it
+  shipTo?: string; // "Name – City" when the email says, e.g. "Cathy – Saanichton, British Columbia"
 };
 
-export type Packages = { packages: Package[]; emails: number; error: string | null };
+export type Packages = { packages: Package[]; emails: number; error: string | null; asOf: string };
 
 // Amazon mails this group. Calvin gets it as an abridged digest (topic titles only); since
 // Dec 2026 the nested group col.cpcp.leg.acc.amazon.daily also delivers every email in full.
@@ -84,10 +85,20 @@ function prepare(e: Email): Prepared | null {
   return { id: e.id, when, from, subject: isDigest ? "Amazon order updates" : e.subject, body };
 }
 
+// Filtering by date happens per request (tidy), so "today" is always today even when the
+// emails and Claude's reading of them come from the cache.
 export async function getPackages(): Promise<Packages> {
+  const loaded = await loadPackages();
+  return { ...loaded, packages: tidy(loaded.packages) };
+}
+
+// Cached at most 30 minutes: an open after a quiet spell waits for fresh email instead of
+// showing an old list. Claude itself only re-runs when the set of emails changes (extract).
+async function loadPackages(): Promise<Packages> {
   "use cache: remote";
-  cacheLife({ stale: 300, revalidate: 900, expire: 86_400 });
-  if (!hasPackages()) return { packages: [], emails: 0, error: null };
+  cacheLife({ stale: 60, revalidate: 600, expire: 1800 });
+  const asOf = new Date().toISOString();
+  if (!hasPackages()) return { packages: [], emails: 0, error: null, asOf };
   try {
     const emails = await searchEmails(QUERY, 100, 20000);
     const isDigest = (e: Email) => e.subject.includes(`${AMAZON_GROUP}@`);
@@ -98,12 +109,12 @@ export async function getPackages(): Promise<Packages> {
       .sort((a, b) => a.internalDate - b.internalDate) // oldest first, so later emails win
       .map(prepare)
       .filter((p) => p !== null);
-    if (prepared.length === 0) return { packages: [], emails: 0, error: null };
+    if (prepared.length === 0) return { packages: [], emails: 0, error: null, asOf };
     const result = await extract(torontoDay(new Date()), prepared);
-    if ("error" in result) return { packages: [], emails: prepared.length, error: result.error };
-    return { packages: tidy(result.packages), emails: prepared.length, error: null };
+    if ("error" in result) return { packages: [], emails: prepared.length, error: result.error, asOf };
+    return { packages: result.packages, emails: prepared.length, error: null, asOf };
   } catch (e) {
-    return { packages: [], emails: 0, error: e instanceof Error ? e.message : "failed" };
+    return { packages: [], emails: 0, error: e instanceof Error ? e.message : "failed", asOf };
   }
 }
 
@@ -130,7 +141,7 @@ async function runExtract(day: string, emails: Prepared[]): Promise<Package[]> {
 Build his package tracker: one entry per order or shipment he's waiting on (or that just arrived), with its LATEST status.
 
 Rules:
-- Only physical goods shipped to him. Skip marketing and promos ("free shipping today"), newsletters, restaurant or food-delivery orders (e.g. Domino's), digital deliveries (e-gift cards, downloads), reservations and tickets.
+- Only physical goods. The Amazon account is shared with family (e.g. Cathy, Bob, Shannon), so record who each package ships to when the email shows it (e.g. "Cathy – Saanichton, British Columbia") in shipTo; otherwise "". Skip marketing and promos ("free shipping today"), newsletters, restaurant or food-delivery orders (e.g. Domino's), digital deliveries (e-gift cards, downloads), reservations and tickets.
 - Amazon may appear both as digest lines (item names cut off with "...") and as full emails; treat them as the same source.
 - Merge every email about the same order or package into one entry: match on order number, tracking number, or the same item from the same retailer. For Amazon, "Ordered: X" then "Shipped: X" then "Delivered: X" is one entry; Amazon item names are cut off with "..." so match on the visible start.
 - A carrier email (UPS, FedEx, Canada Post, Purolator...) that clearly belongs to a retailer order (same tracking number or order number) is merged into it. If you can't tell which order it belongs to, keep it as its own entry with the carrier as "retailer" and "Package" as item (add the sender's name if the email says who shipped it).
@@ -144,7 +155,7 @@ Rules:
 - Never invent dates, numbers, items or links.
 
 Reply with only a JSON array, no other text:
-[{"retailer": "...", "item": "...", "status": "...", "eta": "YYYY-MM-DD or null", "etaText": "...", "carrier": "...", "link": "https://... or null", "updated": "YYYY-MM-DD", "source": 1}]
+[{"retailer": "...", "item": "...", "status": "...", "eta": "YYYY-MM-DD or null", "etaText": "...", "carrier": "...", "link": "https://... or null", "updated": "YYYY-MM-DD", "shipTo": "...", "source": 1}]
 
 ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — ${e.subject}\n${e.body}`).join("\n\n")}`;
 
@@ -168,20 +179,23 @@ const ORDER: Record<PackageStatus, number> = { out_for_delivery: 0, problem: 1, 
 
 const daysAgo = (n: number) => torontoDay(new Date(Date.now() - n * 86_400_000));
 
-// What's still worth showing, soonest first.
+// What's still worth showing, soonest first. Runs per request.
+// - Packages shipping to someone else (family on the shared Amazon account) are dropped.
 // - Deliveries drop off after 2 days.
-// - Amazon never emails the group when something is delivered, so an Amazon item that
-//   shipped more than 3 days ago with nothing since has almost certainly arrived.
-// - Anything else with no news for 10 days (and no future ETA) is stale.
+// - Amazon doesn't email deliveries: an Amazon package is treated as arrived once its
+//   expected date has passed, or 2 days after shipping when no date was given.
+// - Other carriers do email deliveries, so they get 2 days' grace past the expected date.
+// - Anything else with no news for 10 days is stale.
 function tidy(packages: Package[]) {
   const today = torontoDay(new Date());
   return packages
+    .filter((p) => !p.shipTo || /calvin|toronto/i.test(p.shipTo))
     .filter((p) => {
-      const last = p.eta ?? p.updated;
-      if (p.status === "delivered") return last >= daysAgo(2);
-      if (p.eta && p.eta >= today) return true;
-      if (p.status === "shipped" && /amazon/i.test(p.retailer)) return p.updated >= daysAgo(3);
-      return p.updated >= daysAgo(10);
+      const amazon = /amazon/i.test(p.retailer);
+      if (p.status === "delivered") return (p.eta ?? p.updated) >= daysAgo(2);
+      if (p.status === "ordered" || p.status === "problem") return p.updated >= daysAgo(10);
+      if (p.eta) return p.eta >= (amazon ? today : daysAgo(2));
+      return p.updated >= (amazon ? daysAgo(2) : daysAgo(10));
     })
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.eta ?? "9999").localeCompare(b.eta ?? "9999") || b.updated.localeCompare(a.updated));
 }

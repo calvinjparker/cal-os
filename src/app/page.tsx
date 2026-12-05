@@ -8,7 +8,7 @@ import { whatToWear } from "@/lib/wear";
 import { getWeather } from "@/lib/weather";
 import { getIntake } from "@/lib/keep";
 import { getPicks, hasPicks } from "@/lib/picks";
-import { dateLabel, torontoDay } from "@/lib/time";
+import { dateLabel, torontoDay, torontoTime } from "@/lib/time";
 import { getPackages, hasPackages, type Package } from "@/lib/shipping";
 import { Drawing, SvgDefs } from "@/components/Drawing";
 import { availableItems, getWardrobe } from "@/lib/wardrobe";
@@ -241,7 +241,7 @@ function NextUpTile({ day }: { day: TodaySchedule }) {
 async function PackagesPanel() {
   await connection();
   if (!hasPackages()) return null;
-  const { packages, error } = await getPackages();
+  const { packages, error, asOf } = await getPackages();
   if (packages.length === 0 && !error) return null;
   const today = torontoDay(new Date());
   const coming = packages.filter((p) => p.status !== "delivered").length;
@@ -249,7 +249,9 @@ async function PackagesPanel() {
     <section aria-labelledby="packages-heading" className="keycap flex flex-col gap-2 p-3.5">
       <div className="flex items-baseline justify-between">
         <h2 id="packages-heading" className="font-label text-[12px] font-semibold tracking-[0.18em] text-oxblood uppercase">Packages</h2>
-        {packages.length > 0 && <span className="font-type text-[11px] text-ink-muted">{coming} on the way</span>}
+        <span className="font-type text-[11px] text-ink-muted">
+          {packages.length > 0 ? `${coming} on the way · ` : ""}as of {torontoTime(new Date(asOf))}
+        </span>
       </div>
       {error && <p className="font-type text-[11px] text-stamp">Couldn&apos;t read shipping emails: {error}</p>}
       <ul className="flex flex-col gap-2.5">

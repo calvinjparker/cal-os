@@ -147,7 +147,7 @@ Rules:
 - Amazon may appear both as digest lines (item names cut off with "...") and as full emails; treat them as the same source.
 - Merge every email about the same order or package into one entry: match on order number, tracking number, or the same item from the same retailer. For Amazon, "Ordered: X" then "Shipped: X" then "Delivered: X" is one entry; Amazon item names are cut off with "..." so match on the visible start.
 - A carrier email (UPS, FedEx, Canada Post, Purolator...) that clearly belongs to a retailer order (same tracking number or order number) is merged into it. If you can't tell which order it belongs to, keep it as its own entry with the carrier as "retailer" and "Package" as item (add the sender's name if the email says who shipped it).
-- Skip finished business: completed returns, refunds and cancelled orders.
+- Skip finished business: completed returns, refunds and cancelled orders, anything delivered more than 2 days before today, and Amazon packages whose expected date is before today (Amazon doesn't email deliveries, so those have arrived). Keep each entry's fields short.
 - status: ordered (confirmed, not yet shipped; "about to ship" and "started on your order" count as ordered), shipped (in transit), out_for_delivery, delivered, delayed (new later date or exception), problem (returned, lost, needs action, failed delivery).
 - eta: the expected delivery date as YYYY-MM-DD ONLY if an email states it (resolve "tomorrow" against that email's date); otherwise null. etaText: short and human, 12-hour times, e.g. "Thu Dec 3, by 8:00 PM", "Tomorrow", or "" if unknown. For delivered, eta is the delivery date if known.
 - item: short and plain (e.g. "WD Red 8TB hard drive", "Glasses"), from the emails only. retailer: the store (e.g. "Amazon", "Costco", "Warby Parker").
@@ -161,7 +161,7 @@ Reply with only a JSON array, no other text:
 
 ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — ${e.subject}\n${e.body}`).join("\n\n")}`;
 
-  const text = await askClaude(prompt, 16000, 240_000);
+  const text = await askClaude(prompt, 32000, 240_000);
   let raw: Raw[];
   try {
     raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Raw[];

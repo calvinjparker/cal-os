@@ -71,14 +71,16 @@ function slim(text: string) {
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n+/g, "\n")
     .trim()
-    .slice(0, 2500);
+    .slice(0, 1800);
 }
 
 type Prepared = { id: string; when: string; from: string; subject: string; body: string };
 
 function prepare(e: Email): Prepared | null {
   const isDigest = e.subject.includes(`${AMAZON_GROUP}@`);
-  const body = isDigest ? amazonDigest(e.text) : slim(e.text);
+  // Returns and refunds only matter as "this one's done": the subject is enough.
+  const finished = /\b(refund|return|drop-off|cancel)/i.test(e.subject);
+  const body = isDigest ? amazonDigest(e.text) : finished ? "(return/refund notice)" : slim(e.text);
   if (!body) return null;
   const when = e.internalDate ? `${torontoDay(new Date(e.internalDate))}` : e.date;
   const from = isDigest || e.from.includes(`${AMAZON_GROUP}@`) ? "Amazon.ca" : e.from;
@@ -159,7 +161,7 @@ Reply with only a JSON array, no other text:
 
 ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — ${e.subject}\n${e.body}`).join("\n\n")}`;
 
-  const text = await askClaude(prompt, 16000);
+  const text = await askClaude(prompt, 16000, 240_000);
   let raw: Raw[];
   try {
     raw = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Raw[];

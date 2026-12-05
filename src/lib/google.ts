@@ -3,7 +3,7 @@ import { createSign } from "node:crypto";
 
 // Google service account (cal-os-keep) with domain-wide delegation, acting as Calvin.
 // Its JSON key lives in GOOGLE_KEEP_SA_KEY (server-only). Authorized scopes:
-// keep, gmail.readonly.
+// keep, gmail.readonly, calendar.events.
 //
 // Python equivalent: google.oauth2.service_account.Credentials(...).with_subject(...).
 

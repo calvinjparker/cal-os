@@ -3,7 +3,7 @@ import { getIntake, hasKeep } from "@/lib/keep";
 import { getCalendarEvents, hasCalendars } from "@/lib/calendar";
 import { recentNewsletters } from "@/lib/gmail";
 import { getPicks } from "@/lib/picks";
-import { getPackages } from "@/lib/shipping";
+import { getPackages, recentAlerts } from "@/lib/shipping";
 import { torontoDay } from "@/lib/time";
 
 // Signed-in only (proxy.ts guards /api). Reports whether each integration works,
@@ -17,6 +17,14 @@ export async function GET() {
     error: pk.error,
     emails: pk.emails,
     packages: pk.packages.map((x) => `${x.status}: ${x.item} (${x.retailer}${x.etaText ? `, ${x.etaText}` : ""})`),
+    // Changed to out for delivery / delivered / delayed / problem in the last 70 minutes.
+    alerts: recentAlerts(pk.packages).map((x) => ({
+      status: x.status,
+      item: x.item,
+      retailer: x.retailer,
+      when: x.etaText,
+      link: x.link,
+    })),
   };
   const picks = p.sections.map((s) => ({
     section: s.label,

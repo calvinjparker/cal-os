@@ -19,6 +19,7 @@ export type Package = {
   carrier: string;
   link: string; // tracking page if the email had one, otherwise the email in Gmail
   updated: string; // "YYYY-MM-DD" of the latest email about it
+  updatedAt?: string; // ISO time that latest email arrived (for delivery alerts)
   shipTo?: string; // "Name – City" when the email says, e.g. "Cathy – Saanichton, British Columbia"
 };
 
@@ -74,7 +75,7 @@ function slim(text: string) {
     .slice(0, 1800);
 }
 
-type Prepared = { id: string; when: string; from: string; subject: string; body: string };
+type Prepared = { id: string; at: number; when: string; from: string; subject: string; body: string };
 
 function prepare(e: Email): Prepared | null {
   const isDigest = e.subject.includes(`${AMAZON_GROUP}@`);
@@ -84,7 +85,7 @@ function prepare(e: Email): Prepared | null {
   if (!body) return null;
   const when = e.internalDate ? `${torontoDay(new Date(e.internalDate))}` : e.date;
   const from = isDigest || e.from.includes(`${AMAZON_GROUP}@`) ? "Amazon.ca" : e.from;
-  return { id: e.id, when, from, subject: isDigest ? "Amazon order updates" : e.subject, body };
+  return { id: e.id, at: e.internalDate, when, from, subject: isDigest ? "Amazon order updates" : e.subject, body };
 }
 
 // Filtering by date happens per request (tidy), so "today" is always today even when the
@@ -173,7 +174,8 @@ ${emails.map((e, i) => `=== Email ${i + 1} — ${e.when} — from ${e.from} — 
     const email = emails[source - 1];
     const realLink = link && allText.includes(link) ? link : null; // only links that were really in the emails
     const fallback = p.retailer.toLowerCase().includes("amazon") ? AMAZON_ORDERS : email ? gmailLink(email.id) : AMAZON_ORDERS;
-    return { ...p, eta: p.eta || null, link: realLink ?? fallback };
+    const updatedAt = email?.at ? new Date(email.at).toISOString() : undefined;
+    return { ...p, eta: p.eta || null, link: realLink ?? fallback, updatedAt };
   });
 }
 
@@ -200,4 +202,12 @@ function tidy(packages: Package[]) {
       return p.updated >= (amazon ? daysAgo(2) : daysAgo(10));
     })
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.eta ?? "9999").localeCompare(b.eta ?? "9999") || b.updated.localeCompare(a.updated));
+}
+
+// Packages whose latest news (out for delivery, delivered, delayed, a problem) arrived within
+// the last `minutes`. The hourly warm-up scheduled task pushes these to Calvin's phone.
+const ALERT: PackageStatus[] = ["out_for_delivery", "delivered", "delayed", "problem"];
+export function recentAlerts(packages: Package[], minutes = 70): Package[] {
+  const since = Date.now() - minutes * 60_000;
+  return packages.filter((p) => ALERT.includes(p.status) && p.updatedAt && Date.parse(p.updatedAt) >= since);
 }

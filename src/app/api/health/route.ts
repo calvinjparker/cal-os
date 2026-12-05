@@ -60,7 +60,13 @@ async function checkAnthropic() {
 async function checkKeep() {
   if (!hasKeep()) return { ok: false, error: "GOOGLE_KEEP_SA_KEY not set" };
   const { intake, error } = await getIntake();
-  return error ? { ok: false, error } : { ok: true, openItems: intake?.items.filter((i) => !i.checked).length ?? 0 };
+  if (error) return { ok: false, error };
+  return {
+    ok: true,
+    openItems: intake?.items.filter((i) => !i.checked).length ?? 0,
+    // Quick captures waiting to be moved into the intake list (by the GM1 warm-up task).
+    captures: (intake?.captures ?? []).map((c) => c.text),
+  };
 }
 
 async function checkCalendar() {

@@ -15,6 +15,7 @@ import { availableItems, getWardrobe } from "@/lib/wardrobe";
 import { hasOutfitPicker, pickOutfit } from "@/lib/outfit";
 import type { Outing, WearAdvice } from "@/lib/wear";
 import { wearItems } from "@/app/closet/actions";
+import { captureIntake } from "@/app/intake/actions";
 import Link from "next/link";
 
 export default function Today() {
@@ -357,8 +358,29 @@ async function IntakePanel() {
           {intake ? `${open.length} open · edit in Keep` : "Keep"}
         </a>
       </div>
+      <form action={captureIntake} className="flex gap-2">
+        <input
+          name="text"
+          required
+          maxLength={500}
+          autoComplete="off"
+          placeholder="Capture a thought…"
+          aria-label="Add to intake"
+          className="min-w-0 flex-1 rounded-sm border border-tile-edge bg-white/70 px-2 py-1.5 text-sm"
+        />
+        <button className="keycap-dark px-3 py-1.5 font-label text-[11px] tracking-[0.14em] uppercase">Add</button>
+      </form>
       {error && <p className="font-type text-[11px] text-stamp">Couldn&apos;t load Keep: {error}</p>}
-      {intake && open.length === 0 && <p className="font-type text-sm text-ink-muted">Inbox zero.</p>}
+      {intake && intake.captures.length > 0 && (
+        <ul className="flex flex-col gap-1 text-sm">
+          {intake.captures.map((c) => (
+            <li key={c.name}>
+              · {c.text} <span className="font-type text-[10px] text-ink-muted">NEW</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {intake && open.length === 0 && intake.captures.length === 0 && <p className="font-type text-sm text-ink-muted">Inbox zero.</p>}
       {open.length > 0 && (
         <ul className="flex flex-col gap-1 text-sm">
           {open.slice(0, 8).map((i, n) => (

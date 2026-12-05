@@ -1,5 +1,5 @@
 import "server-only";
-import { cacheLife } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 import { googleAccessToken, hasGoogle } from "@/lib/google";
 
 // Google Keep via the official Keep API (Workspace only). A service account with
@@ -11,14 +11,21 @@ import { googleAccessToken, hasGoogle } from "@/lib/google";
 const SCOPE = "https://www.googleapis.com/auth/keep";
 const INTAKE_TITLE = "To Do Intake";
 
+// Quick capture: the Keep API can't add items to an existing note, so each capture from
+// cal-os becomes its own small note with this title. The hourly "cal-os warm-up" scheduled
+// task on GM1 moves them into the intake list (in the Keep web app) and trashes them.
+export const CAPTURE_TITLE = "cal-os capture";
+
 export type IntakeItem = { text: string; checked: boolean };
-export type Intake = { title: string; items: IntakeItem[]; updated: string | null };
+export type Capture = { name: string; text: string; created: string | null };
+export type Intake = { title: string; items: IntakeItem[]; updated: string | null; captures: Capture[] };
 
 type KeepText = { text?: string };
 type KeepListItem = { text?: KeepText; checked?: boolean; childListItems?: KeepListItem[] };
 type KeepNote = {
   name: string;
   title?: string;
+  createTime?: string;
   updateTime?: string;
   trashed?: boolean;
   body?: { text?: KeepText; list?: { listItems?: KeepListItem[] } };
@@ -60,6 +67,7 @@ function flatten(items: KeepListItem[] = []): IntakeItem[] {
 export async function getIntake(): Promise<{ intake: Intake | null; error: string | null }> {
   "use cache: remote";
   cacheLife({ stale: 60, revalidate: 300, expire: 86_400 });
+  cacheTag("keep");
   if (!hasKeep()) return { intake: null, error: null };
   try {
     const notes = await listNotes(await accessToken());
@@ -68,8 +76,23 @@ export async function getIntake(): Promise<{ intake: Intake | null; error: strin
     const items = note.body?.list
       ? flatten(note.body.list.listItems)
       : (note.body?.text?.text ?? "").split("\n").map((t) => ({ text: t.trim(), checked: false })).filter((i) => i.text);
-    return { intake: { title: note.title ?? INTAKE_TITLE, items, updated: note.updateTime ?? null }, error: null };
+    const captures = notes
+      .filter((n) => !n.trashed && n.title === CAPTURE_TITLE && n.body?.text?.text?.trim())
+      .map((n) => ({ name: n.name, text: n.body!.text!.text!.trim(), created: n.createTime ?? null }))
+      .sort((a, b) => (a.created ?? "").localeCompare(b.created ?? ""));
+    return { intake: { title: note.title ?? INTAKE_TITLE, items, updated: note.updateTime ?? null, captures }, error: null };
   } catch (e) {
     return { intake: null, error: e instanceof Error ? e.message : "Keep failed" };
   }
+}
+
+// Save one quick-capture thought as its own Keep note (see CAPTURE_TITLE).
+export async function addCapture(text: string) {
+  const res = await fetch("https://keep.googleapis.com/v1/notes", {
+    method: "POST",
+    headers: { authorization: `Bearer ${await accessToken()}`, "content-type": "application/json" },
+    body: JSON.stringify({ title: CAPTURE_TITLE, body: { text: { text } } }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`Keep create failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
 }
